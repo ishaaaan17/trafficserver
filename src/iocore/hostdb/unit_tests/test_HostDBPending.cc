@@ -124,3 +124,35 @@ TEST_CASE("A pending DNS waiter calls back one time on a timeout", "[hostdb]")
   REQUIRE(hostDB.remove_from_pending_dns_for_hash(owner->hash.hash, owner));
   cancel_and_free(owner);
 }
+
+TEST_CASE("HostDBContinuation::init with no continuation keeps Action valid", "[hostdb]")
+{
+  HostDBHash hash;
+  hash.set_host("example.com");
+  hash.refresh();
+
+  HostDBContinuation *c = hostDBContAllocator.alloc();
+  c->init(hash);
+
+  CHECK(c->action.continuation == nullptr);
+  CHECK(c->action.mutex == c->mutex);
+  CHECK_FALSE(c->action.cancelled);
+
+  {
+    SCOPED_MUTEX_LOCK(lock, c->mutex, this_ethread());
+    c->action.cancel();
+    CHECK(c->action.cancelled);
+  }
+
+  // Reinitializing a cancelled continuation clears cancelled and releases the previous mutex.
+  Ptr<ProxyMutex> old_mutex = c->mutex;
+  c->init(hash);
+  CHECK(old_mutex->refcount() == 1);
+  CHECK(c->action.continuation == nullptr);
+  CHECK(c->action.mutex == c->mutex);
+  CHECK_FALSE(c->action.cancelled);
+
+  c->mutex        = nullptr;
+  c->action.mutex = nullptr;
+  hostDBContAllocator.free(c);
+}
